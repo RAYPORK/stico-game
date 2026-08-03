@@ -1,0 +1,307 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>穩住</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#0E1113;color:#9AA3A8;
+    font-family:system-ui,"Noto Sans TC","PingFang TC",sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    min-height:100dvh;padding:10px}
+  #stage{position:relative;width:min(100%,360px);aspect-ratio:9/16;
+    max-height:calc(100dvh - 20px);background:#E8EBEC;border-radius:12px;
+    overflow:hidden;box-shadow:0 0 0 1px #262C30}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  #hud{position:absolute;inset:0;pointer-events:none;font-size:12px;color:#454E54}
+  #dist{position:absolute;left:12px;top:10px;font-size:16px;color:#2C3439;
+    font-variant-numeric:tabular-nums}
+  #rec{position:absolute;left:12px;top:32px;font-size:10px;color:#7C878E;
+    font-variant-numeric:tabular-nums}
+
+  #pad{position:absolute;left:4%;right:4%;bottom:3.5%;height:14%;
+    display:flex;justify-content:space-between;touch-action:none}
+  #pad.rev{flex-direction:row-reverse}
+  .grp{position:relative;display:flex;gap:3%;width:46%}
+  .grp>div{flex:1;position:relative;border-radius:11px;
+    background:rgba(26,32,36,.08);border:1px solid rgba(26,32,36,.15);
+    display:flex;align-items:center;justify-content:center;
+    font-size:15px;color:#465056;user-select:none}
+  .grp>div.on{background:rgba(185,117,42,.26);border-color:#B9752A}
+  .cap{position:absolute;top:-15px;left:0;right:0;font-size:10px;color:#7C878E;
+    text-align:center;white-space:nowrap}
+
+  .sheet{position:absolute;inset:0;display:none;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    background:rgba(232,235,236,.97);color:#1A2024;padding:22px 18px}
+  .sheet.on{display:flex}
+  h1{font-size:22px;font-weight:600;margin:0 0 4px}
+  .sub{font-size:12px;color:#6E787E;margin:0}
+
+  .keys{display:flex;gap:20px;justify-content:center;margin:26px 0 4px;width:100%}
+  .kcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:9px}
+  .krow{display:flex;gap:7px}
+  .key{min-width:52px;height:52px;padding:0 8px;border-radius:11px;
+    background:#fff;border:1px solid #B7BFC3;border-bottom-width:3px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:15px;font-weight:600;color:#2C3439}
+  .key.big{min-width:62px}
+  .klabel{font-size:12px;font-weight:600;color:#B9752A}
+  .khint{font-size:10.5px;color:#6E787E;line-height:1.45}
+
+  .btn{padding:14px;border:0;border-radius:11px;background:#B9752A;
+    color:#fff;font:600 16px inherit;width:100%;margin-top:30px}
+  .btn.ghost{background:none;color:#6E787E;border:1px solid #C2C9CD;
+    font-weight:400;font-size:12px;padding:9px;margin-top:9px}
+  #endScore{font-size:52px;font-weight:600;color:#B9752A;
+    font-variant-numeric:tabular-nums;line-height:1;margin:6px 0 0}
+  #endBest{font-size:12px;color:#6E787E;margin:8px 0 0}
+  #endNew{display:none;font-size:12px;color:#B9752A;font-weight:600;margin:4px 0 0}
+</style>
+
+<div id="stage">
+  <canvas id="cv" width="360" height="640"></canvas>
+  <div id="hud">
+    <div id="dist">0.0 m</div>
+    <div id="rec">最遠 0.0 m</div>
+  </div>
+  <div id="pad">
+    <div class="grp"><span class="cap" id="capL">抬腳</span>
+      <div id="sL">左腳</div><div id="sR">右腳</div></div>
+    <div class="grp"><span class="cap" id="capR">重心</span>
+      <div id="bL">◀</div><div id="bR">▶</div></div>
+  </div>
+
+  <div class="sheet on" id="start">
+    <h1>穩住</h1>
+    <p class="sub">端著托盤,能走多遠?</p>
+    <div class="keys" id="keys"></div>
+    <button class="btn" id="goBtn">開始</button>
+    <button class="btn ghost" id="swapBtn">左右對調</button>
+  </div>
+
+  <div class="sheet" id="end">
+    <p class="sub" id="endSub">頭撞到地板了</p>
+    <p id="endScore">0.0 m</p>
+    <p id="endBest">最遠 0.0 m</p>
+    <p id="endNew">新紀錄!</p>
+    <button class="btn" id="againBtn">再玩一次</button>
+    <p class="sub" id="kbHint" style="margin-top:9px;display:none">或按 Enter / 空白鍵</p>
+    <button class="btn ghost" id="helpBtn">操作說明</button>
+  </div>
+</div>
+
+<script>
+const cv=document.getElementById('cv'),g=cv.getContext('2d');
+const W=360,H=640,GROUND=492,SUB=1/120,HALF=Math.PI/2;
+const $=id=>document.getElementById(id);
+
+const LEN=148, GRAVK=9.4, PUSH=.85, ANKLE=16, SWINGF=1.35,
+      STEPV=220, REACH=89, LIFTH=22, LAND=1,
+      WRISTK=24, WRISTC=1.05;
+
+let S,record={best:0},running=false;
+
+function reset(){
+  S={ th:0,om:0,pivot:0,feet:[{x:-15,y:0},{x:15,y:0}],lift:-1,
+      trayA:0,trayW:0,hx0:0,hv0:0,rings:[],cam:0,startX:0,
+      dead:false,count:3,go:0 };
+  setCaps();
+}
+const headX=()=>S.pivot+Math.sin(S.th)*LEN;
+const headV=()=>S.om*LEN*Math.cos(S.th);
+const baseL=()=>S.lift<0?Math.min(S.feet[0].x,S.feet[1].x):S.feet[1-S.lift].x;
+const baseR=()=>S.lift<0?Math.max(S.feet[0].x,S.feet[1].x):S.feet[1-S.lift].x;
+const ptOn=f=>({x:S.pivot+Math.sin(S.th)*LEN*f, y:GROUND-Math.cos(S.th)*LEN*f});
+function handPos(){const p=ptOn(.74);return{x:p.x+30,y:p.y+6};}
+
+/* ---------- 輸入 ---------- */
+const keys=new Set(), btn={L:false,R:false};
+let swap=true;
+let plat=matchMedia('(hover:hover) and (pointer:fine)').matches?'pc':'phone';
+const ankleKeys=()=>swap?['arrowleft','arrowright']:['a','d'];
+const stepKeys =()=>swap?['a','d']:['arrowleft','arrowright'];
+const KN={a:'A',d:'D',arrowleft:'←',arrowright:'→'};
+
+function setCaps(){
+  $('capL').textContent=swap?'抬腳':'重心';
+  $('capR').textContent=swap?'重心':'抬腳';
+}
+function paintKeys(){
+  $('pad').classList.toggle('rev',!swap);
+  const [al,ar]=ankleKeys(),[sl,sr]=stepKeys();
+  const cell=(row,label,hint)=>
+    `<div class="kcol"><div class="krow">${row}</div>
+     <div class="klabel">${label}</div><div class="khint">${hint}</div></div>`;
+  const k=(t,big)=>`<div class="key${big?' big':''}">${t}</div>`;
+  let a,b;
+  if(plat==='pc'){
+    a=cell(k(KN[sl],1)+k(KN[sr],1),'抬腳','按住抬起<br>放開踩下');
+    b=cell(k(KN[al],1)+k(KN[ar],1),'重心','左右微調');
+  }else{
+    a=cell(k('左腳')+k('右腳'),'抬腳','按住抬起<br>放開踩下');
+    b=cell(k('◀')+k('▶'),'重心','左右微調');
+  }
+  $('keys').innerHTML=swap?a+b:b+a;
+}
+function setPlat(p){ if(plat===p)return; plat=p; paintKeys(); paintHint(); }
+function paintHint(){ $('kbHint').style.display=plat==='pc'?'block':'none'; }
+
+function bind(el,dn,up){
+  el.addEventListener('pointerdown',e=>{e.preventDefault();
+    el.setPointerCapture(e.pointerId); el.classList.add('on');
+    if(e.pointerType==='touch')setPlat('phone');
+    if(running)dn();});
+  const end=()=>{el.classList.remove('on');up();};
+  el.addEventListener('pointerup',end); el.addEventListener('pointercancel',end);
+}
+bind($('bL'),()=>btn.L=true,()=>btn.L=false);
+bind($('bR'),()=>btn.R=true,()=>btn.R=false);
+bind($('sL'),()=>startLift(0),()=>plant(0));
+bind($('sR'),()=>startLift(1),()=>plant(1));
+addEventListener('touchstart',()=>setPlat('phone'),{passive:true});
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(['a','d','arrowleft','arrowright',' ','enter'].includes(k))e.preventDefault();
+  setPlat('pc');
+  if(!running){ if(k===' '||k==='enter')go(); return; }
+  if(keys.has(k))return; keys.add(k);
+  const [sl,sr]=stepKeys();
+  if(k===sl)startLift(0); if(k===sr)startLift(1);});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();keys.delete(k);
+  const [sl,sr]=stepKeys();
+  if(k===sl)plant(0); if(k===sr)plant(1);});
+
+function axis(){const [l,r]=ankleKeys();let v=0;
+  if(keys.has(l)||btn.L)v-=1; if(keys.has(r)||btn.R)v+=1; return v;}
+function startLift(i){ if(S.dead||S.count>0||S.lift>=0)return;
+  S.lift=i; (swap?$('capR'):$('capL')).textContent='移動'+(i?'右':'左')+'腳'; }
+function plant(i){ if(S.lift!==i)return;
+  S.feet[i].y=0; S.lift=-1; setCaps();
+  S.rings.push({x:S.feet[i].x,r:3,a:1});
+  S.trayW+=(Math.random()<.5?-1:1)*LAND*.4; }
+
+/* ---------- 物理:剛體倒單擺 ---------- */
+function tick(dt){
+  if(S.dead)return;
+  if(S.count>0){S.count-=dt; if(S.count<=0)S.go=.7; return;}
+  if(S.go>0)S.go-=dt;
+
+  const inp=axis(), hx=headX(), hv=headV();
+
+  if(S.lift>=0){
+    const f=S.feet[S.lift];
+    f.x+=(hv*SWINGF+inp*STEPV)*dt;
+    f.x=Math.max(hx-REACH,Math.min(hx+REACH,f.x));
+    f.y=Math.max(-LIFTH,f.y-300*dt);
+  }
+
+  const np=Math.max(baseL(),Math.min(baseR(),hx+(S.lift<0?inp*ANKLE:0)));
+  const s=(hx-np)/LEN;
+  if(Math.abs(s)>=.999){ S.pivot=np; S.th=Math.sign(s)*HALF;
+    return die(s>0?'往前撲倒了':'往後摔了'); }
+  S.pivot=np; S.th=Math.asin(s);
+  const c=Math.cos(S.th); if(Math.abs(c)>.05)S.om=hv/(LEN*c);
+
+  S.om+=(GRAVK*Math.sin(S.th)+PUSH)*dt; S.th+=S.om*dt;
+  if(Math.abs(S.th)>=HALF){ S.th=Math.sign(S.th)*HALF;
+    return die(S.th>0?'往前撲倒了':'往後摔了'); }
+
+  const h=handPos();
+  const v=(h.x-S.hx0)/dt; S.hx0=h.x;
+  const acc=(v-S.hv0)/dt; S.hv0=v;
+  S.trayW+=(-WRISTK*(S.trayA-S.th*.5)-4.6*S.trayW-acc*WRISTC*.00003)*dt;
+  S.trayA+=S.trayW*dt;
+
+  for(const r of S.rings){r.r+=170*dt;r.a-=2.4*dt;}
+  S.rings=S.rings.filter(r=>r.a>0);
+  S.cam+=(S.pivot-S.cam)*Math.min(1,dt*6);
+}
+function die(t){ if(S.dead)return; S.dead=true; running=false;
+  const d=(S.pivot-S.startX)/40, isNew=d>record.best;
+  if(isNew){record.best=d;save();}
+  $('endSub').textContent=t+' — 鞋子一步都沒滑';
+  $('endScore').textContent=d.toFixed(1)+' m';
+  $('endBest').textContent='最遠 '+record.best.toFixed(1)+' m';
+  $('endNew').style.display=(isNew&&d>0)?'block':'none';
+  $('end').classList.add('on');
+  for(const k of ['bL','bR','sL','sR'])$(k).classList.remove('on');
+  btn.L=btn.R=false; keys.clear();
+}
+const KEY='stico_walk_best';
+function load(){ try{const r=localStorage.getItem(KEY); if(r)record=JSON.parse(r);}catch(e){}
+  $('rec').textContent='最遠 '+record.best.toFixed(1)+' m'; }
+function save(){ try{localStorage.setItem(KEY,JSON.stringify(record));}catch(e){} }
+
+/* ---------- 繪製 ---------- */
+function draw(){
+  g.clearRect(0,0,W,H);
+  const ox=W*.4-S.cam, X=v=>v+ox;
+  g.fillStyle='#E2E6E8';
+  for(let i=-6;i<200;i++){const x=i*140+ox*.4;if(x>-70&&x<W)g.fillRect(x,GROUND-215,58,215);}
+  g.fillStyle='#DDE2E4';g.fillRect(0,GROUND,W,H-GROUND);
+  g.fillStyle='#C9CFD2';g.fillRect(0,GROUND,W,3);
+  g.fillStyle='#CED4D7';
+  for(let i=-20;i<600;i++){const x=i*40+ox;if(x>-4&&x<W)g.fillRect(x,GROUND+5,2,9);}
+
+  const bl=X(baseL()),br=X(baseR()),hx=X(headX());
+  g.fillStyle='rgba(185,117,42,.16)';g.fillRect(bl-2,GROUND-3,Math.max(4,br-bl+4),6);
+  const out=Math.max(0,Math.max(headX()-baseR(),baseL()-headX()));
+  g.strokeStyle=out>0?'rgba(196,64,47,.5)':'rgba(185,117,42,.45)';
+  g.lineWidth=1.5;g.setLineDash([3,4]);
+  g.beginPath();g.moveTo(hx,ptOn(1).y);g.lineTo(hx,GROUND);g.stroke();g.setLineDash([]);
+  g.fillStyle=out>0?'#C4402F':'#B9752A';
+  g.beginPath();g.arc(hx,GROUND,4.5,0,7);g.fill();
+
+  for(const r of S.rings){g.strokeStyle=`rgba(185,117,42,${r.a*.75})`;g.lineWidth=2.4;
+    g.beginPath();g.ellipse(X(r.x),GROUND,r.r,r.r*.3,0,0,7);g.stroke();}
+
+  const hip=ptOn(.46), sh=ptOn(.86), hd=ptOn(1);
+  g.strokeStyle='#8B9298';g.lineCap='round';
+  g.lineWidth=10;
+  for(const f of S.feet){g.beginPath();g.moveTo(X(hip.x),hip.y);
+    g.lineTo(X(f.x),GROUND+f.y-9);g.stroke();}
+  g.lineWidth=16;
+  g.beginPath();g.moveTo(X(hip.x),hip.y);g.lineTo(X(sh.x),sh.y);g.stroke();
+  g.lineWidth=8;
+  g.beginPath();g.moveTo(X(sh.x),sh.y);g.lineTo(X(hd.x),hd.y+9);g.stroke();
+  g.fillStyle='#8B9298';g.beginPath();g.arc(X(hd.x),hd.y,12,0,7);g.fill();
+
+  const h=handPos();
+  g.lineWidth=8;g.beginPath();g.moveTo(X(sh.x),sh.y+2);
+  g.quadraticCurveTo((X(sh.x)+X(h.x))/2,(sh.y+h.y)/2+12,X(h.x),h.y);g.stroke();
+
+  for(const f of S.feet){const x=X(f.x),y=GROUND+f.y;
+    g.fillStyle='#fff';g.strokeStyle='#AAB2B7';g.lineWidth=1.4;
+    g.beginPath();g.roundRect(x-13,y-19,26,15,4);g.fill();g.stroke();
+    g.fillStyle='#B9752A';g.beginPath();g.roundRect(x-15,y-6,30,7,3);g.fill();}
+
+  g.save();g.translate(X(h.x),h.y-6);g.rotate(S.trayA);
+  g.fillStyle='#6E767B';g.beginPath();g.roundRect(-27,-4,54,5,2);g.fill();
+  for(let i=0;i<5;i++){const px=-20+i*10;
+    g.fillStyle='#fff';g.strokeStyle='#8B9298';g.lineWidth=1.3;
+    g.beginPath();g.roundRect(px-4,-17,8,13,1.5);g.fill();g.stroke();}
+  g.restore();
+
+  if(S.count>0||S.go>0){
+    const n=Math.ceil(S.count),txt=S.count>0?String(n):'走';
+    const t=S.count>0?1-(n-S.count):S.go/.7;
+    g.save();g.globalAlpha=Math.min(1,t*2.2);g.translate(W/2,210);
+    g.scale(1+(1-t)*.3,1+(1-t)*.3);g.fillStyle='#B9752A';
+    g.font='500 66px system-ui';g.textAlign='center';g.textBaseline='middle';
+    g.fillText(txt,0,0);g.restore();}
+
+  $('dist').textContent=((S.pivot-S.startX)/40).toFixed(1)+' m';
+}
+let last=performance.now(),acc=0;
+function frame(now){acc+=Math.min((now-last)/1000,.25);last=now;
+  if(running){while(acc>=SUB){tick(SUB);acc-=SUB;}}else acc=0;
+  draw();requestAnimationFrame(frame);}
+
+function go(){ reset(); running=true;
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  $('start').classList.remove('on'); $('end').classList.remove('on'); }
+$('goBtn').onclick=go; $('againBtn').onclick=go;
+$('helpBtn').onclick=()=>{$('end').classList.remove('on');$('start').classList.add('on');};
+$('swapBtn').onclick=()=>{swap=!swap;paintKeys();setCaps();};
+
+paintKeys();paintHint();reset();load();requestAnimationFrame(frame);
+</script>
